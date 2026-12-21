@@ -5,7 +5,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   getFirestore, doc, getDoc, setDoc, updateDoc, addDoc, collection, query, orderBy,
-  onSnapshot, writeBatch, deleteField, getDocs,
+  onSnapshot, writeBatch, deleteField, getDocs, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, ADMIN_EMAILS, DEFAULT_EVENT } from "./config.js";
 import { makeRound, standings, sitOutCounts } from "./logic.js";
@@ -60,6 +60,26 @@ function errText(e) {
     "permission-denied": "Det har du ikke adgang til.",
   })[c] || e?.message || "Noget gik galt.";
 }
+// ---------- Unikke kaldenavne ----------
+const nickKey = (n) => n.trim().toLowerCase().replace(/\s+/g, " ").replace(/\//g, "_");
+class NickTaken extends Error { constructor() { super("Kaldenavnet er allerede taget – vælg et andet."); } }
+async function nickFree(nick, uid) {
+  const snap = await getDoc(doc(db, "nicknames", nickKey(nick)));
+  return !snap.exists() || snap.data().uid === uid;
+}
+async function claimNick(uid, nick, oldNick) {
+  const ref = doc(db, "nicknames", nickKey(nick));
+  const oldRef = oldNick && nickKey(oldNick) !== nickKey(nick) ? doc(db, "nicknames", nickKey(oldNick)) : null;
+  await runTransaction(db, async (tx) => {
+    const cur = await tx.get(ref);
+    const old = oldRef ? await tx.get(oldRef) : null;
+    if (cur.exists() && cur.data().uid !== uid) throw new NickTaken();
+    if (!cur.exists()) tx.set(ref, { uid, nickname: nick });
+    if (old?.exists() && old.data().uid === uid) tx.delete(oldRef);
+    tx.set(doc(db, "users", uid), { nickname: nick, updatedAt: Date.now() }, { merge: true });
+  });
+}
+
 function stopListeners() { S.unsubs.forEach((u) => u()); S.unsubs = []; }
 
 // ---------- Auth ----------
@@ -73,7 +93,10 @@ onAuthStateChanged(auth, async (u) => {
       const snap = await getDoc(doc(db, "users", u.uid));
       if (snap.exists() && snap.data().nickname) nick = snap.data().nickname;
     } catch {}
-    if (nick) S.nickname = nick;
+    if (nick) {
+      S.nickname = nick;
+      getDoc(doc(db, "nicknames", nickKey(nick))).then((n) => { if (!n.exists()) claimNick(u.uid, nick).catch(() => {}); }).catch(() => {});
+    }
   }
   renderMe();
   if (!S.started) { S.started = true; route(); } else rerender();
@@ -81,7 +104,7 @@ onAuthStateChanged(auth, async (u) => {
 
 function renderMe() {
   $me.innerHTML = S.user
-    ? `<button class="sm ghost" data-action="profile">👤 ${esc(S.nickname || "Mig")}${S.admin ? " · admin" : ""}</button>`
+    ? `<button class="sm ghost" data-action="profile">${S.admin ? "⚙️" : "👤"} ${esc(S.nickname || "Mig")}</button>`
     : `<button class="sm primary" data-action="login">Log ind</button>`;
 }
 
@@ -93,7 +116,7 @@ function openAuth(mode = "signup", then = null) {
     <p class="muted small">${reset ? "Vi sender et link til din e-mail." : signup ? "Tager 10 sekunder – så er du klar til at tilmelde dig." : "Velkommen tilbage 🎾"}</p>
     ${reset ? "" : `<div class="seg"><button class="${signup ? "on" : ""}" data-action="authmode" data-mode="signup">Ny bruger</button><button class="${!signup ? "on" : ""}" data-action="authmode" data-mode="login">Har bruger</button></div>`}
     <form id="authForm" data-mode="${mode}">
-      ${signup ? `<label>Kaldenavn</label><input name="nick" maxlength="24" required autocomplete="nickname" placeholder="Fx Smash-Simon">` : ""}
+      ${signup ? `<label>Kaldenavn</label><input name="nick" minlength="2" maxlength="24" required autocomplete="nickname" placeholder="Fx Bandeja-Bente">` : ""}
       <label>E-mail</label><input name="email" type="email" required autocomplete="email">
       ${reset ? "" : `<label>Kode</label><input name="pw" type="password" minlength="6" required autocomplete="${signup ? "new-password" : "current-password"}" placeholder="Mindst 6 tegn">`}
       <div class="err" id="authErr"></div>
@@ -117,10 +140,13 @@ async function submitAuth(form) {
       closeModal(); toast("Tjek din mail 📬"); return;
     }
     if (mode === "signup") {
-      const nick = f.get("nick").trim();
+      const nick = f.get("nick").trim().replace(/\s+/g, " ");
+      if (nick.length < 2) throw new Error("Kaldenavnet skal være mindst 2 tegn.");
+      if (!(await nickFree(nick))) throw new NickTaken();
       const cred = await createUserWithEmailAndPassword(auth, email, pw);
+      try { await claimNick(cred.user.uid, nick); }
+      catch (e) { closeModal(); openProfile(); document.getElementById("profErr").textContent = "Kaldenavnet blev lige taget – vælg et andet."; return; }
       await updateProfile(cred.user, { displayName: nick });
-      await setDoc(doc(db, "users", cred.user.uid), { nickname: nick, createdAt: Date.now() });
       S.nickname = nick; renderMe();
     } else {
       const cred = await signInWithEmailAndPassword(auth, email, pw);
@@ -138,7 +164,7 @@ function openProfile() {
     <h2>Din profil</h2>
     <p class="muted small">${esc(S.user.email)}</p>
     <form id="profileForm">
-      <label>Kaldenavn</label><input name="nick" maxlength="24" required value="${esc(S.nickname)}">
+      <label>Kaldenavn</label><input name="nick" minlength="2" maxlength="24" required value="${esc(S.nickname)}">
       <div class="err" id="profErr"></div>
       <button class="primary big" type="submit">Gem</button>
     </form>
@@ -147,9 +173,10 @@ function openProfile() {
   `);
 }
 async function saveProfile(form) {
-  const nick = new FormData(form).get("nick").trim();
+  const nick = new FormData(form).get("nick").trim().replace(/\s+/g, " ");
+  if (nick.length < 2) { document.getElementById("profErr").textContent = "Mindst 2 tegn."; return; }
   try {
-    await setDoc(doc(db, "users", S.user.uid), { nickname: nick, createdAt: Date.now() }, { merge: true });
+    await claimNick(S.user.uid, nick, S.nickname);
     await updateProfile(S.user, { displayName: nick });
     S.nickname = nick;
     // Opdatér navnet i det event man kigger på, hvis man er tilmeldt
@@ -184,6 +211,7 @@ function showHome() {
   $app.innerHTML = `<div class="spinner"></div>`;
   S.unsubs.push(onSnapshot(query(collection(db, "events"), orderBy("date", "desc")), (snap) => {
     S.events = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    S.eventsLoaded = true;
     renderHome();
   }, (e) => { $app.innerHTML = `<div class="card">${esc(errText(e))}</div>`; }));
 }
@@ -191,23 +219,37 @@ function evCard(e) {
   const n = Object.keys(e.participants || {}).length;
   const cap = (e.courts?.length || 0) * 4;
   const mine = S.user && e.participants?.[S.user.uid];
+  const d = e.date ? new Date(e.date + "T12:00") : null;
   return `<a class="ev" href="#/e/${e.id}"><div class="card">
-    <span class="badge ${e.status}">${statusLabel[e.status]}</span> ${mine ? `<span class="badge open">Du er med</span>` : ""}
-    <h3>${esc(e.title)}</h3>
-    <div class="meta small">
-      <div>📅 <b>${fmtDate(e.date)}</b> · ${esc(e.startTime)}–${esc(e.endTime)}</div>
-      <div>📍 ${esc(e.location)}</div>
-      <div>👥 ${n}${cap ? ` / ${cap}` : ""} tilmeldt</div>
+    <div class="datebox"><b>${d ? d.getDate() : "?"}</b><span>${d ? d.toLocaleDateString("da-DK", { month: "short" }).replace(".", "") : ""}</span></div>
+    <div>
+      <span class="badge ${e.status}">${statusLabel[e.status]}</span> ${mine ? `<span class="badge open">✓ Du er med</span>` : ""}
+      <h3>${esc(e.title)}</h3>
+      <div class="muted small">🕐 ${esc(e.startTime)}–${esc(e.endTime)} · 📍 ${esc(e.location)}</div>
+      <div class="muted small">👥 ${n}${cap ? ` / ${cap}` : ""} spillere · ${e.courts?.length || 0} baner</div>
     </div></div></a>`;
 }
+async function maybeSeed() {
+  if (!S.admin || S.seeded || S.events.length) return;
+  S.seeded = true;
+  try {
+    await addDoc(collection(db, "events"), {
+      ...DEFAULT_EVENT, status: "open", currentRound: 0, sitOuts: {},
+      participants: { [S.user.uid]: { nickname: S.nickname, joinedAt: Date.now() } },
+      createdAt: Date.now(), createdBy: S.user.uid,
+    });
+    toast("Første turnering er oprettet 🎾");
+  } catch (e) { console.error(e); }
+}
 function renderHome() {
+  if (S.eventsLoaded) maybeSeed();
   const upcoming = S.events.filter((e) => e.status !== "finished" && (e.status === "running" || e.date >= today())).reverse();
   const past = S.events.filter((e) => !upcoming.includes(e));
   $app.innerHTML = `
     ${S.admin ? `<button class="primary big" data-action="go" data-href="#/new">＋ Ny turnering</button>` : ""}
-    <h2 style="margin:22px 2px 0">Kommende</h2>
+    <h2 class="sectionh">Kommende</h2>
     ${upcoming.length ? `<div class="list">${upcoming.map(evCard).join("")}</div>` : `<div class="empty">Ingen kommende turneringer endnu.</div>`}
-    ${past.length ? `<h2 style="margin:26px 2px 0" class="muted">Tidligere</h2><div class="list">${past.map(evCard).join("")}</div>` : ""}
+    ${past.length ? `<h2 class="sectionh">Tidligere</h2><div class="list">${past.map(evCard).join("")}</div>` : ""}
   `;
 }
 
@@ -344,15 +386,20 @@ function renderEvent() {
   $app.innerHTML = `
     <div class="card hero">
       <span class="badge ${ev.status}">${statusLabel[ev.status]}</span>
-      <h1 style="margin-top:8px">${esc(ev.title)}</h1>
+      <h1>${esc(ev.title)}</h1>
       <div class="meta">
         <div>📍 <b>${esc(ev.location)}</b></div>
         <div>📅 <b>${fmtDate(ev.date)}</b></div>
         <div>🕐 <b>${esc(ev.startTime)}–${esc(ev.endTime)}</b></div>
-        <div>🎾 ${ev.courts.length} baner · ${ev.points} point pr. kamp · ${parts.length}/${cap} tilmeldt</div>
-        ${ev.info ? `<div>ℹ️ ${esc(ev.info).replace(/\n/g, "<br>")}</div>` : ""}
+        ${ev.info ? `<div>ℹ️ <span>${esc(ev.info).replace(/\n/g, "<br>")}</span></div>` : ""}
       </div>
-      <div style="margin-top:14px">${joinBox}</div>
+      <div class="facts">
+        <span class="fact"><b>${parts.length}</b>/ ${cap} spillere</span>
+        <span class="fact"><b>${ev.courts.length}</b>baner</span>
+        <span class="fact"><b>${ev.points}</b>point</span>
+        ${ev.currentRound ? `<span class="fact"><b>${ev.currentRound}</b>${ev.currentRound === 1 ? "runde" : "runder"}</span>` : ""}
+      </div>
+      <div style="margin-top:18px">${joinBox}</div>
       <button class="ghost big" style="margin-top:8px" data-action="share">🔗 Del link</button>
     </div>
     ${S.admin ? adminPanel() : ""}
@@ -398,14 +445,16 @@ function matchCard(m, compact = false) {
   const btn = S.ev.status === "finished" && !S.admin ? "" :
     canScore() ? `<button class="${has ? "ghost" : "primary"} big" data-action="score" data-id="${m.id}">${has ? "Ret score" : "Indtast score"}</button>`
     : !S.user ? `<button class="ghost big" data-action="login">Log ind for at indtaste score</button>` : "";
+  const pl = (ids, arr) => ids.map((id, i) => `<span class="pl">${id === uid ? "⭐ " : ""}${esc(arr?.[i] || S.ev?.participants?.[id]?.nickname || "?")}</span>`).join("");
+  const winA = has && m.scoreA > m.scoreB, winB = has && m.scoreB > m.scoreA;
   return `<div class="card court ${mine ? "mine" : ""}">
-    <div class="cn"><span>${esc(m.courtName)}</span>${mine ? "<span>⭐ Dig</span>" : ""}</div>
-    <div class="vs">
-      <div class="team a">${names(m.teamA, m.teamANames)}</div>
-      <div class="score">${has ? `${m.scoreA}–${m.scoreB}` : `<small>til ${m.points}</small>–`}</div>
-      <div class="team b">${names(m.teamB, m.teamBNames)}</div>
+    <div class="cn"><span>${esc(m.courtName)}</span>${mine ? `<span class="tag">Du spiller her</span>` : ""}</div>
+    <div class="pitch">
+      <div class="half a ${winA ? "win" : ""}">${pl(m.teamA, m.teamANames)}</div>
+      <div class="net">${has ? `<span class="sb"><span class="sa">${m.scoreA}</span> – <span class="sbb">${m.scoreB}</span></span>` : `<span class="sb pending">Spil til ${m.points}</span>`}</div>
+      <div class="half b ${winB ? "win" : ""}">${pl(m.teamB, m.teamBNames)}</div>
     </div>
-    ${compact ? "" : `<div class="act">${btn}</div>`}
+    ${compact || !btn ? "" : `<div class="act">${btn}</div>`}
   </div>`;
 }
 
@@ -427,7 +476,8 @@ function renderTab(tab, parts) {
     if (!r) return `<div class="empty">Turneringen er ikke startet endnu.</div>`;
     const cur = S.matches.filter((m) => m.round === r);
     const done = cur.filter((m) => m.scoreA != null).length;
-    return `<div class="round-h"><h2>Runde ${r}</h2><span class="muted small">${done}/${cur.length} færdige</span></div>
+    return `<div class="round-h"><h2>Runde <em>${r}</em></h2><span class="muted small">${done}/${cur.length} kampe færdige</span></div>
+      <div class="progress"><i style="width:${cur.length ? (done / cur.length) * 100 : 0}%"></i></div>
       ${cur.map((m) => matchCard(m)).join("")}${sitOutLine(r)}
       ${ev.status === "running" && cur.length && done === cur.length ? `<p class="center muted">✅ Alle kampe er færdige – venter på næste runde…</p>` : ""}`;
   }
@@ -436,21 +486,20 @@ function renderTab(tab, parts) {
     if (!S.matches.some((m) => m.scoreA != null)) return `<div class="empty">Ingen resultater endnu.</div>`;
     const medal = ["🥇", "🥈", "🥉"];
     const podium = ev.status === "finished" && st.length >= 3 ? `<div class="podium">
-      <div class="p2">🥈<b>${esc(st[1].name)}</b>${st[1].points}</div>
-      <div class="p1">🥇<b>${esc(st[0].name)}</b>${st[0].points}</div>
-      <div class="p3">🥉<b>${esc(st[2].name)}</b>${st[2].points}</div></div>` : "";
-    return `${podium}<div class="card" style="padding:6px 8px"><table>
-      <thead><tr><th>#</th><th>Spiller</th><th class="n">Point</th><th class="n">K</th><th class="n">V</th><th class="n">+/-</th></tr></thead>
-      <tbody>${st.map((s, i) => `<tr class="${s.id === uid ? "me" : ""}">
-        <td>${i < 3 ? `<span class="medal">${medal[i]}</span>` : i + 1}</td><td>${esc(s.name)}</td>
-        <td class="n pts">${s.points}</td><td class="n">${s.played}</td><td class="n">${s.wins}</td><td class="n">${s.diff > 0 ? "+" : ""}${s.diff}</td></tr>`).join("")}</tbody>
-    </table></div><p class="hint center">Point = alle point vundet i egne kampe · K = kampe · V = sejre</p>`;
+      <div class="p2"><span class="m">🥈</span><b>${esc(st[1].name)}</b><span>${st[1].points}</span></div>
+      <div class="p1"><span class="m">🏆</span><b>${esc(st[0].name)}</b><span>${st[0].points}</span></div>
+      <div class="p3"><span class="m">🥉</span><b>${esc(st[2].name)}</b><span>${st[2].points}</span></div></div>` : "";
+    return `${podium}<div class="card board">${st.map((s, i) => `<div class="srow ${s.id === uid ? "me" : ""}">
+        <div class="rk">${i < 3 ? medal[i] : i + 1}</div>
+        <div class="nm">${esc(s.name)}<small>${s.played} ${s.played === 1 ? "kamp" : "kampe"} · ${s.wins} ${s.wins === 1 ? "sejr" : "sejre"} · ${s.diff > 0 ? "+" : ""}${s.diff}</small></div>
+        <div class="pt">${s.points}<small>p</small></div></div>`).join("")}
+    </div><p class="hint center">Stillingen er summen af egne point i alle kampe</p>`;
   }
   if (tab === "rounds") {
     if (!r) return `<div class="empty">Ingen runder endnu.</div>`;
     let html = "";
     for (let i = r; i >= 1; i--) {
-      html += `<div class="round-h"><h2>Runde ${i}</h2></div>${S.matches.filter((m) => m.round === i).map((m) => matchCard(m, i !== r || ev.status === "finished" ? !S.admin : false)).join("")}${sitOutLine(i)}`;
+      html += `<div class="round-h"><h2>Runde <em>${i}</em></h2></div>${S.matches.filter((m) => m.round === i).map((m) => matchCard(m, i !== r || ev.status === "finished" ? !S.admin : false)).join("")}${sitOutLine(i)}`;
     }
     return html;
   }
@@ -492,7 +541,7 @@ function drawScore() {
       <button class="${side === "B" ? "on" : ""}" data-action="scoreSide" data-side="B" style="color:var(--b)">${names(m.teamB, m.teamBNames)}</button>
     </div>
     <div class="grid">${Array.from({ length: P + 1 }, (_, i) => `<button class="${sel === i ? "on" : ""}" data-action="scoreVal" data-v="${i}">${i}</button>`).join("")}</div>
-    <div class="preview">
+    <div class="preview vs">
       <div class="team a">${names(m.teamA, m.teamANames)}</div>
       <div class="score">${a == null ? "–" : `${a}–${b}`}</div>
       <div class="team b">${names(m.teamB, m.teamBNames)}</div>
@@ -547,8 +596,10 @@ async function redoRound() {
   try { await generateRound(r); toast(`Runde ${r} trukket om 🔀`); } catch (e) { alert(errText(e)); }
 }
 async function addGuest() {
-  const name = prompt("Navn på gæst (uden bruger):")?.trim();
+  const name = prompt("Navn på gæst (uden bruger):")?.trim().replace(/\s+/g, " ").slice(0, 24);
   if (!name) return;
+  const taken = Object.values(S.ev.participants || {}).some((p) => nickKey(p.nickname) === nickKey(name));
+  if (taken || !(await nickFree(name, "__guest__"))) return alert("Det navn er allerede i brug – vælg et andet.");
   const id = "g_" + Math.random().toString(36).slice(2, 10);
   try { await updateDoc(doc(db, "events", S.evId), { [`participants.${id}`]: { nickname: name.slice(0, 24), guest: true, joinedAt: Date.now() } }); }
   catch (e) { alert(errText(e)); }
