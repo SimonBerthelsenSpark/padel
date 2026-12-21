@@ -8,7 +8,7 @@ import {
   onSnapshot, writeBatch, deleteField, getDocs, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, ADMIN_EMAILS, DEFAULT_EVENT } from "./config.js";
-import { makeRound, standings, sitOutCounts } from "./logic.js";
+import { makeRound, standings, sitOutCounts, playedCounts } from "./logic.js";
 
 const $app = document.getElementById("app");
 const $me = document.getElementById("me");
@@ -417,6 +417,9 @@ function adminPanel() {
   return `<div class="card admin">
     <h3>⚙️ Admin</h3>
     ${ev.status !== "finished" ? `
+      <label style="margin-top:0">Baner · ${ev.courts.length} stk = plads til ${ev.courts.length * 4}</label>
+      <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
+        <button class="sm ghost" data-action="addCourt">＋ Bane</button></div>
       <button class="primary big" data-action="nextRound" ${n < 4 ? "disabled" : ""}>${startLabel}</button>
       <p class="hint">${n < 4 ? "Der skal mindst 4 spillere til." : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
       <div class="btns" style="margin-top:10px">
@@ -482,7 +485,7 @@ function renderTab(tab, parts) {
       ${ev.status === "running" && cur.length && done === cur.length ? `<p class="center muted">✅ Alle kampe er færdige – venter på næste runde…</p>` : ""}`;
   }
   if (tab === "standings") {
-    const st = standings(ev.participants, S.matches);
+    const st = standings(ev.participants, S.matches, ev.sitOuts);
     if (!S.matches.some((m) => m.scoreA != null)) return `<div class="empty">Ingen resultater endnu.</div>`;
     const medal = ["🥇", "🥈", "🥉"];
     const podium = ev.status === "finished" && st.length >= 3 ? `<div class="podium">
@@ -491,9 +494,9 @@ function renderTab(tab, parts) {
       <div class="p3"><span class="m">🥉</span><b>${esc(st[2].name)}</b><span>${st[2].points}</span></div></div>` : "";
     return `${podium}<div class="card board">${st.map((s, i) => `<div class="srow ${s.id === uid ? "me" : ""}">
         <div class="rk">${i < 3 ? medal[i] : i + 1}</div>
-        <div class="nm">${esc(s.name)}<small>${s.played} ${s.played === 1 ? "kamp" : "kampe"} · ${s.wins} ${s.wins === 1 ? "sejr" : "sejre"} · ${s.diff > 0 ? "+" : ""}${s.diff}</small></div>
+        <div class="nm">${esc(s.name)}<small>${s.played} ${s.played === 1 ? "kamp" : "kampe"} · ${s.wins} ${s.wins === 1 ? "sejr" : "sejre"} · ${s.diff > 0 ? "+" : ""}${s.diff}${s.bonus ? ` · +${s.bonus} for ${s.sat}× over` : ""}</small></div>
         <div class="pt">${s.points}<small>p</small></div></div>`).join("")}
-    </div><p class="hint center">Stillingen er summen af egne point i alle kampe</p>`;
+    </div><p class="hint center">Point = egne point i alle kampe. Sidder man over, får man sit eget gennemsnit pr. kamp for den runde.</p>`;
   }
   if (tab === "rounds") {
     if (!r) return `<div class="empty">Ingen runder endnu.</div>`;
@@ -566,8 +569,9 @@ async function saveScore(clear = false) {
 async function generateRound(roundNo) {
   const ev = S.ev;
   const players = Object.keys(ev.participants || {});
-  const counts = sitOutCounts(Object.fromEntries(Object.entries(ev.sitOuts || {}).filter(([k]) => +k < roundNo)));
-  const { matches, sitOut } = makeRound(players, ev.courts, counts);
+  if (!ev.courts?.length) throw new Error("Tilføj mindst én bane først.");
+  const stats = { played: playedCounts(S.matches, roundNo), sat: sitOutCounts(ev.sitOuts, roundNo) };
+  const { matches, sitOut } = makeRound(players, ev.courts, stats);
   const batch = writeBatch(db);
   // Ryd evt. eksisterende kampe i runden (ved "træk om")
   S.matches.filter((m) => m.round === roundNo).forEach((m) => batch.delete(doc(db, "events", S.evId, "matches", m.id)));
@@ -608,6 +612,18 @@ async function removePlayer(id) {
   const n = S.ev.participants?.[id]?.nickname;
   if (!confirm(`Fjern ${n}? (Allerede spillede kampe bevares)`)) return;
   try { await updateDoc(doc(db, "events", S.evId), { [`participants.${id}`]: deleteField() }); }
+  catch (e) { alert(errText(e)); }
+}
+async function addCourt() {
+  const name = prompt("Navn på banen (fx \"Bane 7\"):", `Bane ${S.ev.courts.length + 1}`)?.trim();
+  if (!name) return;
+  try { await updateDoc(doc(db, "events", S.evId), { courts: [...S.ev.courts, name] }); toast("Bane tilføjet – bruges fra næste runde"); }
+  catch (e) { alert(errText(e)); }
+}
+async function removeCourt(i) {
+  const c = S.ev.courts[i];
+  if (!confirm(`Fjern ${c}? Kampe der allerede er trukket, bliver stående – ændringen gælder fra næste runde.`)) return;
+  try { await updateDoc(doc(db, "events", S.evId), { courts: S.ev.courts.filter((_, j) => j !== i) }); }
   catch (e) { alert(errText(e)); }
 }
 async function setStatus(status) {
@@ -657,7 +673,8 @@ document.addEventListener("click", (e) => {
     scoreVal: () => { S.scoreState.val = +el.dataset.v; drawScore(); },
     saveScore: () => saveScore(false),
     clearScore: () => confirm("Nulstil score?") && saveScore(true),
-    nextRound, redoRound, addGuest,
+    nextRound, redoRound, addGuest, addCourt,
+    removeCourt: () => removeCourt(+el.dataset.i),
     removePlayer: () => removePlayer(el.dataset.id),
     finish: () => confirm("Afslut turneringen og vis vinderne?") && setStatus("finished"),
     reopen: () => setStatus("running"),
