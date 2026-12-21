@@ -256,6 +256,7 @@ const TEST_PLAYERS = [
   ["Smash-Mette", "Mette Kjær"], ["Glas-Gustav", "Gustav Holm"], ["Chiquita", "Camilla Riis"],
   ["Por-tres", "Peter Thomsen"], ["Netkongen", "Niels Krogh"], ["Volley-Vibe", "Vibeke Lund"],
   ["Kontra-Kim", "Kim Andersen"], ["Bajada-Bo", "Bo Sørensen"], ["Topspin-Tina", "Tina Møller"],
+  ["Rebound-Rasmus", "Rasmus Dahl"],
 ];
 async function fillTest() {
   const parts = S.ev.participants || {};
@@ -281,9 +282,9 @@ async function clearTest() {
   catch (e) { alert(errText(e)); }
 }
 async function createTest() {
-  if (!confirm("Opret en testturnering med dig + 12 testspillere?")) return;
+  if (!confirm("Opret en testturnering med 13 testspillere? (Du er admin uden at være tilmeldt)")) return;
   const now = new Date();
-  const participants = { [S.user.uid]: me() };
+  const participants = {};
   TEST_PLAYERS.forEach(([nick, name], i) => {
     participants["test_" + i] = { nickname: `${nick} (test)`.slice(0, 24), name, guest: true, test: true, joinedAt: Date.now() + i + 1 };
   });
@@ -308,7 +309,7 @@ async function maybeSeed() {
   try {
     await addDoc(collection(db, "events"), {
       ...DEFAULT_EVENT, status: "open", currentRound: 0, sitOuts: {},
-      participants: { [S.user.uid]: me() },
+      participants: {},
       createdAt: Date.now(), createdBy: S.user.uid,
     });
     toast("Første turnering er oprettet 🎾");
@@ -361,7 +362,7 @@ async function showForm(id, fromId) {
           Vælg <b>16–21</b> hvis tiden er knap eller I vil have flere runder, og <b>32</b> hvis I vil have længere kampe og har god tid.</div>
         <label>Info til deltagerne (valgfri)</label>
         <textarea name="info" placeholder="Fx: Bord på Giraffen efterfølgende">${esc(ev.info || "")}</textarea>
-        ${id ? "" : `<label style="display:flex;gap:10px;align-items:center;color:var(--text)"><input type="checkbox" name="meToo" ${from && !from.participants?.[S.user.uid] ? "" : "checked"} style="width:22px;height:22px;accent-color:var(--ball)"> Jeg spiller selv med</label>`}
+        ${id ? "" : `<label style="display:flex;gap:10px;align-items:center;color:var(--text)"><input type="checkbox" name="meToo" ${from?.participants?.[S.user.uid] ? "checked" : ""} style="width:22px;height:22px;accent-color:var(--ball)"> Jeg spiller selv med</label>`}
         ${from ? `<p class="hint">${Object.keys(from.participants || {}).length} spillere fra "${esc(from.title)}" bliver tilmeldt automatisk.</p>` : ""}
         <div class="err" id="evErr"></div>
         <button class="primary big" type="submit">${id ? "Gem ændringer" : "Opret turnering"}</button>
@@ -449,7 +450,7 @@ function renderEvent() {
   let joinBox = "";
   if (canJoin) {
     if (!S.user) joinBox = `<button class="primary big" data-action="join">Opret bruger & tilmeld mig</button>`;
-    else if (!joined) joinBox = `<button class="primary big" data-action="join">Tilmeld mig${ev.status === "running" ? " (spiller fra næste runde)" : ""}</button>`;
+    else if (!joined) joinBox = `<button class="${S.admin ? "ghost" : "primary"} big" data-action="join">Tilmeld mig${ev.status === "running" ? " (spiller fra næste runde)" : ""}</button>`;
     else joinBox = `<div class="row"><div class="chip me" style="justify-content:center;padding:12px">✓ Du er tilmeldt</div><button class="ghost" style="flex:0 0 auto" data-action="leave">Afmeld</button></div>`;
   }
 
