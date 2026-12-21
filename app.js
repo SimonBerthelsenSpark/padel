@@ -257,6 +257,29 @@ const TEST_PLAYERS = [
   ["Por-tres", "Peter Thomsen"], ["Netkongen", "Niels Krogh"], ["Volley-Vibe", "Vibeke Lund"],
   ["Kontra-Kim", "Kim Andersen"], ["Bajada-Bo", "Bo Sørensen"], ["Topspin-Tina", "Tina Møller"],
 ];
+async function fillTest() {
+  const parts = S.ev.participants || {};
+  const need = 13 - Object.keys(parts).length;
+  if (need <= 0) return;
+  const used = new Set(Object.values(parts).map((p) => nickKey(p.nickname)));
+  const upd = {};
+  let k = 0;
+  for (const [i, [nick, name]] of TEST_PLAYERS.entries()) {
+    if (k >= need) break;
+    const nn = `${nick} (test)`.slice(0, 24);
+    if (used.has(nickKey(nn)) || parts["test_" + i]) continue;
+    upd[`participants.test_${i}`] = { nickname: nn, name, guest: true, test: true, joinedAt: Date.now() + i + 1 };
+    k++;
+  }
+  try { await updateDoc(doc(db, "events", S.evId), upd); toast(`${k} testspillere tilføjet 🧪`); }
+  catch (e) { alert(errText(e)); }
+}
+async function clearTest() {
+  const ids = Object.entries(S.ev.participants || {}).filter(([, p]) => p.test).map(([id]) => id);
+  if (!confirm(`Fjern ${ids.length} testspillere? (Kampe der allerede er spillet bevares)`)) return;
+  try { await updateDoc(doc(db, "events", S.evId), Object.fromEntries(ids.map((id) => [`participants.${id}`, deleteField()]))); }
+  catch (e) { alert(errText(e)); }
+}
 async function createTest() {
   if (!confirm("Opret en testturnering med dig + 12 testspillere?")) return;
   const now = new Date();
@@ -472,9 +495,11 @@ function adminPanel() {
       <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
         <button class="sm ghost" data-action="addCourt">＋ Bane</button></div>
       <button class="primary big" data-action="nextRound" ${n < 4 ? "disabled" : ""}>${startLabel}</button>
-      <p class="hint">${n < 4 ? `Der er ${n} tilmeldt – der skal mindst 4 til. Tilføj gæster herunder, eller lav en testturnering fra forsiden.` : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
+      <p class="hint">${n < 4 ? `Der er ${n} tilmeldt – der skal mindst 4 til. Tryk "🧪 Fyld op til 13" for at teste.` : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
       <div class="btns" style="margin-top:10px">
         <button class="sm" data-action="addGuest">＋ Tilføj gæst</button>
+        ${n < 13 ? `<button class="sm" data-action="fillTest">🧪 Fyld op til 13</button>` : ""}
+        ${Object.values(ev.participants || {}).some((p) => p.test) ? `<button class="sm" data-action="clearTest">🧹 Fjern testspillere</button>` : ""}
         ${r ? `<button class="sm" data-action="redoRound">🔀 Træk runde ${r} om</button>` : `<button class="sm" data-action="go" data-href="#/edit/${ev.id}">✏️ Redigér</button>`}
         ${r ? `<button class="sm" data-action="finish">🏁 Afslut turnering</button>` : ""}
         ${r ? `<button class="sm" data-action="go" data-href="#/edit/${ev.id}">✏️ Redigér</button>` : ""}
@@ -736,7 +761,7 @@ document.addEventListener("click", (e) => {
     scoreVal: () => { S.scoreState.val = +el.dataset.v; drawScore(); },
     saveScore: () => saveScore(false),
     clearScore: () => confirm("Nulstil score?") && saveScore(true),
-    nextRound, redoRound, addGuest, addCourt, createTest,
+    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest,
     removeCourt: () => removeCourt(+el.dataset.i),
     removePlayer: () => removePlayer(el.dataset.id),
     finish: () => confirm("Afslut turneringen og vis vinderne?") && setStatus("finished"),
