@@ -251,6 +251,34 @@ function evCard(e) {
       <div class="muted small">👥 ${n}${cap ? ` / ${cap}` : ""} spillere · ${e.courts?.length || 0} baner</div>
     </div></div></a>`;
 }
+const TEST_PLAYERS = [
+  ["Bandeja-Bente", "Bente Hansen"], ["Lobben", "Lars Bo Nielsen"], ["Viboras", "Karsten Jensen"],
+  ["Smash-Mette", "Mette Kjær"], ["Glas-Gustav", "Gustav Holm"], ["Chiquita", "Camilla Riis"],
+  ["Por-tres", "Peter Thomsen"], ["Netkongen", "Niels Krogh"], ["Volley-Vibe", "Vibeke Lund"],
+  ["Kontra-Kim", "Kim Andersen"], ["Bajada-Bo", "Bo Sørensen"], ["Topspin-Tina", "Tina Møller"],
+];
+async function createTest() {
+  if (!confirm("Opret en testturnering med dig + 12 testspillere?")) return;
+  const now = new Date();
+  const participants = { [S.user.uid]: me() };
+  TEST_PLAYERS.forEach(([nick, name], i) => {
+    participants["test_" + i] = { nickname: `${nick} (test)`.slice(0, 24), name, guest: true, test: true, joinedAt: Date.now() + i + 1 };
+  });
+  try {
+    const ref = await addDoc(collection(db, "events"), {
+      title: "🧪 Testturnering", location: DEFAULT_EVENT.location,
+      date: now.toISOString().slice(0, 10), startTime: now.toTimeString().slice(0, 5),
+      endTime: new Date(now.getTime() + 2 * 3600e3).toTimeString().slice(0, 5),
+      courts: DEFAULT_EVENT.courts, points: DEFAULT_EVENT.points,
+      info: "Testdata – testspillernes score indtaster du selv som admin. Slet turneringen når du er færdig.",
+      status: "open", currentRound: 0, sitOuts: {}, participants, test: true,
+      createdAt: Date.now(), createdBy: S.user.uid,
+    });
+    location.hash = `#/e/${ref.id}`;
+    toast("Testturnering klar – tryk Start turnering 🎾");
+  } catch (e) { alert(errText(e)); }
+}
+
 async function maybeSeed() {
   if (!S.admin || S.seeded || S.events.length) return;
   S.seeded = true;
@@ -268,7 +296,8 @@ function renderHome() {
   const upcoming = S.events.filter((e) => e.status !== "finished" && (e.status === "running" || e.date >= today())).reverse();
   const past = S.events.filter((e) => !upcoming.includes(e));
   $app.innerHTML = `
-    ${S.admin ? `<button class="primary big" data-action="go" data-href="#/new">＋ Ny turnering</button>` : ""}
+    ${S.admin ? `<button class="primary big" data-action="go" data-href="#/new">＋ Ny turnering</button>
+      <button class="ghost big" style="margin-top:8px" data-action="createTest">🧪 Lav testturnering (13 spillere)</button>` : ""}
     <h2 class="sectionh">Kommende</h2>
     ${upcoming.length ? `<div class="list">${upcoming.map(evCard).join("")}</div>` : `<div class="empty">Ingen kommende turneringer endnu.</div>`}
     ${past.length ? `<h2 class="sectionh">Tidligere</h2><div class="list">${past.map(evCard).join("")}</div>` : ""}
@@ -707,7 +736,7 @@ document.addEventListener("click", (e) => {
     scoreVal: () => { S.scoreState.val = +el.dataset.v; drawScore(); },
     saveScore: () => saveScore(false),
     clearScore: () => confirm("Nulstil score?") && saveScore(true),
-    nextRound, redoRound, addGuest, addCourt,
+    nextRound, redoRound, addGuest, addCourt, createTest,
     removeCourt: () => removeCourt(+el.dataset.i),
     removePlayer: () => removePlayer(el.dataset.id),
     finish: () => confirm("Afslut turneringen og vis vinderne?") && setStatus("finished"),
