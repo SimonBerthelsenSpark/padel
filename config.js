@@ -9,7 +9,7 @@ export const firebaseConfig = {
 };
 
 // 2) Din e-mail = admin. Skal også stå i firestore.rules (isAdmin).
-export const ADMIN_EMAILS = ["din@email.dk"];
+export const ADMIN_EMAILS = ["simonberthelsen@hotmail.com"];
 
 // Standardværdier til en ny turnering (din booking 29/12)
 export const DEFAULT_EVENT = {

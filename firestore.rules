@@ -4,7 +4,7 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
     // Skift til din egen e-mail (samme som ADMIN_EMAILS i config.js)
-    function isAdmin() { return signedIn() && request.auth.token.email in ['din@email.dk']; }
+    function isAdmin() { return signedIn() && request.auth.token.email in ['simonberthelsen@hotmail.com']; }
 
     match /users/{uid} {
       allow read: if signedIn();
