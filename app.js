@@ -287,7 +287,7 @@ async function showForm(id, fromId) {
           Vælg <b>16–21</b> hvis tiden er knap eller I vil have flere runder, og <b>32</b> hvis I vil have længere kampe og har god tid.</div>
         <label>Info til deltagerne (valgfri)</label>
         <textarea name="info" placeholder="Fx: Bord på Giraffen efterfølgende">${esc(ev.info || "")}</textarea>
-        ${id ? "" : `<label style="display:flex;gap:10px;align-items:center;color:var(--text)"><input type="checkbox" name="meToo" ${from && !from.participants?.[S.user.uid] ? "" : "checked"} style="width:auto"> Jeg spiller selv med</label>`}
+        ${id ? "" : `<label style="display:flex;gap:10px;align-items:center;color:var(--text)"><input type="checkbox" name="meToo" ${from && !from.participants?.[S.user.uid] ? "" : "checked"} style="width:22px;height:22px;accent-color:var(--ball)"> Jeg spiller selv med</label>`}
         ${from ? `<p class="hint">${Object.keys(from.participants || {}).length} spillere fra "${esc(from.title)}" bliver tilmeldt automatisk.</p>` : ""}
         <div class="err" id="evErr"></div>
         <button class="primary big" type="submit">${id ? "Gem ændringer" : "Opret turnering"}</button>
@@ -549,9 +549,11 @@ function drawScore() {
       <div class="score">${a == null ? "–" : `${a}–${b}`}</div>
       <div class="team b">${names(m.teamB, m.teamBNames)}</div>
     </div>
-    <button class="primary big" data-action="saveScore" ${a == null ? "disabled" : ""}>Gem resultat</button>
-    ${S.admin && m.scoreA != null ? `<button class="danger big" style="margin-top:8px" data-action="clearScore">Nulstil score</button>` : ""}
-    <button class="ghost big" style="margin-top:8px" data-action="close">Annullér</button>
+    <div class="mfoot">
+      <button class="primary big" data-action="saveScore" ${a == null ? "disabled" : ""}>Gem resultat</button>
+      ${S.admin && m.scoreA != null ? `<button class="danger big" data-action="clearScore">Nulstil score</button>` : ""}
+      <button class="ghost big" data-action="close">Annullér</button>
+    </div>
   `);
 }
 async function saveScore(clear = false) {
