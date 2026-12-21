@@ -1,11 +1,11 @@
 // 1) Indsæt din Firebase web-config (Firebase Console → Project settings → Your apps → Web app)
 export const firebaseConfig = {
-  apiKey: "INDSÆT",
-  authDomain: "INDSÆT.firebaseapp.com",
-  projectId: "INDSÆT",
-  storageBucket: "INDSÆT.appspot.com",
-  messagingSenderId: "INDSÆT",
-  appId: "INDSÆT",
+  apiKey: "AIzaSyC1o5wCxW-7qUhsi362mFFitrY2xPorSpw",
+  authDomain: "padel-80ce2.firebaseapp.com",
+  projectId: "padel-80ce2",
+  storageBucket: "padel-80ce2.firebasestorage.app",
+  messagingSenderId: "380550740706",
+  appId: "1:380550740706:web:746cdf2ae13dca187ebcbb",
 };
 
 // 2) Din e-mail = admin. Skal også stå i firestore.rules (isAdmin).
