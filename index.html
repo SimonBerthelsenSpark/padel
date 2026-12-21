@@ -92,6 +92,17 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:10p
 .ev h3{margin:4px 0;font-size:1.35rem}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{background:var(--glass2);padding:8px 14px;border-radius:999px;font-size:.95rem;display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.plist{padding:6px}
+.prow{display:grid;grid-template-columns:40px 1fr auto auto;align-items:center;gap:12px;padding:9px 10px;border-radius:16px}
+.prow+.prow{border-top:1px solid rgba(255,255,255,.06)}
+.prow .av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-family:var(--head);font-weight:800;font-size:1.3rem;background:var(--court);border:2px solid rgba(255,255,255,.35)}
+.prow.me{background:rgba(227,255,60,.1)} .prow.me .av{background:var(--ball);color:#0a1a33;border-color:#fff}
+.prow .pn{min-width:0} .prow .pn b{font-weight:700}
+.prow .pn small{display:block;color:var(--muted);font-size:.84rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prow .you{font-size:.68rem;background:var(--ball);color:#0a1a33;border-radius:99px;padding:2px 7px;font-weight:700;text-transform:uppercase;vertical-align:2px}
+.prow .pi{color:var(--muted);font-size:.8rem;font-variant-numeric:tabular-nums}
+.prow .rm{min-width:36px;min-height:36px;padding:0;background:none;color:var(--muted);font-size:1rem}
+.prow.extra .av{opacity:.6}
 .chip.me{background:var(--ball);color:#0a1a33;font-weight:700}
 .chip button{min-width:32px;min-height:32px;margin:-6px -10px -6px -4px;padding:0;background:none;color:inherit;opacity:.6;font-size:1rem}
 .tabs{display:flex;gap:4px;background:rgba(6,20,43,.75);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:5px;border-radius:999px;margin:18px 0 6px;position:sticky;top:8px;z-index:5;border:1px solid var(--line)}

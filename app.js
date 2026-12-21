@@ -25,7 +25,7 @@ const db = getFirestore(fb);
 
 // ---------- State ----------
 const S = {
-  user: null, nickname: "", admin: false, authReady: false,
+  user: null, nickname: "", name: "", admin: false, authReady: false,
   events: [], ev: null, evId: null, matches: [], tab: null, lastRound: null,
   unsubs: [], afterAuth: null,
 };
@@ -61,13 +61,15 @@ function errText(e) {
   })[c] || e?.message || "Noget gik galt.";
 }
 // ---------- Unikke kaldenavne ----------
+const me = () => ({ nickname: S.nickname || S.user.email.split("@")[0], ...(S.name ? { name: S.name } : {}), joinedAt: Date.now() });
+const cleanName = (v) => String(v || "").trim().replace(/\s+/g, " ").slice(0, 60);
 const nickKey = (n) => n.trim().toLowerCase().replace(/\s+/g, " ").replace(/\//g, "_");
 class NickTaken extends Error { constructor() { super("Kaldenavnet er allerede taget – vælg et andet."); } }
 async function nickFree(nick, uid) {
   const snap = await getDoc(doc(db, "nicknames", nickKey(nick)));
   return !snap.exists() || snap.data().uid === uid;
 }
-async function claimNick(uid, nick, oldNick) {
+async function claimNick(uid, nick, oldNick, name) {
   const ref = doc(db, "nicknames", nickKey(nick));
   const oldRef = oldNick && nickKey(oldNick) !== nickKey(nick) ? doc(db, "nicknames", nickKey(oldNick)) : null;
   await runTransaction(db, async (tx) => {
@@ -76,7 +78,7 @@ async function claimNick(uid, nick, oldNick) {
     if (cur.exists() && cur.data().uid !== uid) throw new NickTaken();
     if (!cur.exists()) tx.set(ref, { uid, nickname: nick });
     if (old?.exists() && old.data().uid === uid) tx.delete(oldRef);
-    tx.set(doc(db, "users", uid), { nickname: nick, updatedAt: Date.now() }, { merge: true });
+    tx.set(doc(db, "users", uid), { nickname: nick, ...(name != null ? { name } : {}), updatedAt: Date.now() }, { merge: true });
   });
 }
 
@@ -86,12 +88,13 @@ function stopListeners() { S.unsubs.forEach((u) => u()); S.unsubs = []; }
 onAuthStateChanged(auth, async (u) => {
   S.user = u;
   S.admin = !!u && ADMIN_EMAILS.map((e) => e.toLowerCase()).includes((u.email || "").toLowerCase());
-  if (!u) S.nickname = "";
+  if (!u) { S.nickname = ""; S.name = ""; }
   else {
     let nick = u.displayName || "";
     try {
       const snap = await getDoc(doc(db, "users", u.uid));
       if (snap.exists() && snap.data().nickname) nick = snap.data().nickname;
+      if (snap.exists() && snap.data().name) S.name = snap.data().name;
     } catch {}
     if (nick) {
       S.nickname = nick;
@@ -100,6 +103,14 @@ onAuthStateChanged(auth, async (u) => {
   }
   renderMe();
   if (!S.started) { S.started = true; route(); } else rerender();
+  if (u && !S.name && !S.askedName) { // ældre bruger uden navn → spørg én gang
+    S.askedName = true;
+    setTimeout(() => {
+      if ($modal.innerHTML) return;
+      openProfile();
+      document.getElementById("profErr").textContent = "Tilføj dit navn, så de andre kan se hvem du er.";
+    }, 600);
+  }
 });
 
 function renderMe() {
@@ -116,7 +127,9 @@ function openAuth(mode = "signup", then = null) {
     <p class="muted small">${reset ? "Vi sender et link til din e-mail." : signup ? "Tager 10 sekunder – så er du klar til at tilmelde dig." : "Velkommen tilbage 🎾"}</p>
     ${reset ? "" : `<div class="seg"><button class="${signup ? "on" : ""}" data-action="authmode" data-mode="signup">Ny bruger</button><button class="${!signup ? "on" : ""}" data-action="authmode" data-mode="login">Har bruger</button></div>`}
     <form id="authForm" data-mode="${mode}">
-      ${signup ? `<label>Kaldenavn</label><input name="nick" minlength="2" maxlength="24" required autocomplete="nickname" placeholder="Fx Bandeja-Bente">` : ""}
+      ${signup ? `<label>Navn</label><input name="name" minlength="2" maxlength="60" required autocomplete="name" placeholder="Fx Bente Hansen">
+      <label>Kaldenavn</label><input name="nick" minlength="2" maxlength="24" required autocomplete="nickname" placeholder="Fx Bandeja-Bente">
+      <div class="hint" style="margin-top:4px">Kaldenavnet vises på banerne og i stillingen – det skal være unikt.</div>` : ""}
       <label>E-mail</label><input name="email" type="email" required autocomplete="email">
       ${reset ? "" : `<label>Kode</label><input name="pw" type="password" minlength="6" required autocomplete="${signup ? "new-password" : "current-password"}" placeholder="Mindst 6 tegn">`}
       <div class="err" id="authErr"></div>
@@ -141,10 +154,13 @@ async function submitAuth(form) {
     }
     if (mode === "signup") {
       const nick = f.get("nick").trim().replace(/\s+/g, " ");
+      const name = cleanName(f.get("name"));
+      if (name.length < 2) throw new Error("Skriv dit navn.");
       if (nick.length < 2) throw new Error("Kaldenavnet skal være mindst 2 tegn.");
       if (!(await nickFree(nick))) throw new NickTaken();
       const cred = await createUserWithEmailAndPassword(auth, email, pw);
-      try { await claimNick(cred.user.uid, nick); }
+      S.name = name;
+      try { await claimNick(cred.user.uid, nick, null, name); }
       catch (e) { closeModal(); openProfile(); document.getElementById("profErr").textContent = "Kaldenavnet blev lige taget – vælg et andet."; return; }
       await updateProfile(cred.user, { displayName: nick });
       S.nickname = nick; renderMe();
@@ -152,6 +168,7 @@ async function submitAuth(form) {
       const cred = await signInWithEmailAndPassword(auth, email, pw);
       const snap = await getDoc(doc(db, "users", cred.user.uid)).catch(() => null);
       S.nickname = snap?.data()?.nickname || cred.user.displayName || email.split("@")[0];
+      S.name = snap?.data()?.name || "";
       renderMe();
     }
     closeModal();
@@ -164,6 +181,7 @@ function openProfile() {
     <h2>Din profil</h2>
     <p class="muted small">${esc(S.user.email)}</p>
     <form id="profileForm">
+      <label>Navn</label><input name="name" minlength="2" maxlength="60" required autocomplete="name" value="${esc(S.name)}">
       <label>Kaldenavn</label><input name="nick" minlength="2" maxlength="24" required value="${esc(S.nickname)}">
       <div class="err" id="profErr"></div>
       <button class="primary big" type="submit">Gem</button>
@@ -173,17 +191,21 @@ function openProfile() {
   `);
 }
 async function saveProfile(form) {
-  const nick = new FormData(form).get("nick").trim().replace(/\s+/g, " ");
-  if (nick.length < 2) { document.getElementById("profErr").textContent = "Mindst 2 tegn."; return; }
+  const fd = new FormData(form);
+  const nick = fd.get("nick").trim().replace(/\s+/g, " ");
+  const name = cleanName(fd.get("name"));
+  if (name.length < 2) { document.getElementById("profErr").textContent = "Skriv dit navn."; return; }
+  if (nick.length < 2) { document.getElementById("profErr").textContent = "Kaldenavnet skal være mindst 2 tegn."; return; }
   try {
-    await claimNick(S.user.uid, nick, S.nickname);
+    await claimNick(S.user.uid, nick, S.nickname, name);
     await updateProfile(S.user, { displayName: nick });
-    S.nickname = nick;
-    // Opdatér navnet i det event man kigger på, hvis man er tilmeldt
-    if (S.ev && S.ev.participants?.[S.user.uid] && S.ev.status !== "finished") {
-      await updateDoc(doc(db, "events", S.evId), { [`participants.${S.user.uid}.nickname`]: nick });
-    }
+    S.nickname = nick; S.name = name;
+    // Opdatér navn/kaldenavn i alle igangværende turneringer man er tilmeldt
+    const evs = S.ev ? [S.ev] : S.events;
+    await Promise.all(evs.filter((e) => e.participants?.[S.user.uid] && e.status !== "finished").map((e) =>
+      updateDoc(doc(db, "events", e.id), { [`participants.${S.user.uid}.nickname`]: nick, [`participants.${S.user.uid}.name`]: name })));
     renderMe(); closeModal(); toast("Gemt ✓");
+    if (S.afterProfile) { const fn = S.afterProfile; S.afterProfile = null; fn(); }
   } catch (e) { document.getElementById("profErr").textContent = errText(e); }
 }
 
@@ -235,7 +257,7 @@ async function maybeSeed() {
   try {
     await addDoc(collection(db, "events"), {
       ...DEFAULT_EVENT, status: "open", currentRound: 0, sitOuts: {},
-      participants: { [S.user.uid]: { nickname: S.nickname, joinedAt: Date.now() } },
+      participants: { [S.user.uid]: me() },
       createdAt: Date.now(), createdBy: S.user.uid,
     });
     toast("Første turnering er oprettet 🎾");
@@ -312,7 +334,7 @@ async function saveEvent(form) {
       location.hash = `#/e/${form.dataset.id}`;
     } else {
       const participants = form.dataset.from && S.formFrom ? { ...S.formFrom.participants } : {};
-      if (f.get("meToo")) participants[S.user.uid] = { nickname: S.nickname, joinedAt: Date.now() };
+      if (f.get("meToo")) participants[S.user.uid] = me();
       else delete participants[S.user.uid];
       const ref = await addDoc(collection(db, "events"), {
         ...data, status: "open", currentRound: 0, sitOuts: {}, participants,
@@ -471,8 +493,13 @@ function renderTab(tab, parts) {
   const ev = S.ev, uid = S.user?.uid, r = ev.currentRound || 0;
   if (tab === "players") {
     if (!parts.length) return `<div class="empty">Ingen tilmeldte endnu – vær den første!</div>`;
-    return `<div class="card"><div class="chips">${parts.map(([id, p]) =>
-      `<span class="chip ${id === uid ? "me" : ""}">${p.guest ? "👤 " : ""}${esc(p.nickname)}${S.admin && ev.status !== "finished" ? ` <button data-action="removePlayer" data-id="${id}" title="Fjern">✕</button>` : ""}</span>`).join("")}</div>
+    const cap = ev.courts.length * 4;
+    return `<div class="card plist">${parts.map(([id, p], i) => `<div class="prow ${id === uid ? "me" : ""} ${cap && i >= cap ? "extra" : ""}">
+        <div class="av">${esc((p.nickname || "?").trim().charAt(0).toUpperCase())}</div>
+        <div class="pn"><b>${esc(p.nickname)}</b>${id === uid ? ` <span class="you">dig</span>` : ""}<small>${p.guest ? "Gæst" : esc(p.name || "")}</small></div>
+        <div class="pi">#${i + 1}</div>
+        ${S.admin && ev.status !== "finished" ? `<button class="rm" data-action="removePlayer" data-id="${id}" title="Fjern">✕</button>` : ""}
+      </div>`).join("")}
       ${parts.length > ev.courts.length * 4 ? `<p class="hint">Der er flere spillere end pladser på banerne – nogle sidder over på skift.</p>` : ""}</div>`;
   }
   if (tab === "courts") {
@@ -513,8 +540,13 @@ function renderTab(tab, parts) {
 async function join() {
   if (!S.user) return openAuth("signup", join);
   if (!S.ev || S.ev.participants?.[S.user.uid]) return;
+  if (!S.name) { // ældre bruger uden navn → udfyld profil først
+    S.afterProfile = join; openProfile();
+    document.getElementById("profErr").textContent = "Udfyld dit navn, så de andre kan se hvem du er.";
+    return;
+  }
   try {
-    await updateDoc(doc(db, "events", S.evId), { [`participants.${S.user.uid}`]: { nickname: S.nickname || S.user.email.split("@")[0], joinedAt: Date.now() } });
+    await updateDoc(doc(db, "events", S.evId), { [`participants.${S.user.uid}`]: me() });
     toast("Du er tilmeldt 🎾");
   } catch (e) { alert(errText(e)); }
 }
