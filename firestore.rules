@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    // Skift til din egen e-mail (samme som ADMIN_EMAILS i config.js)
+    function isAdmin() { return signedIn() && request.auth.token.email in ['din@email.dk']; }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid
+        && request.resource.data.nickname is string
+        && request.resource.data.nickname.size() > 0
+        && request.resource.data.nickname.size() <= 24;
+    }
+
+    match /events/{eventId} {
+      allow read: if true;
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || selfJoinOrLeave();
+
+      // En spiller må kun tilføje/fjerne sig selv i participants – og kun før turneringen er slut
+      function selfJoinOrLeave() {
+        return signedIn()
+          && resource.data.status in ['open', 'running']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants'])
+          && request.resource.data.participants.diff(resource.data.participants).affectedKeys().hasOnly([request.auth.uid]);
+      }
+
+      match /matches/{matchId} {
+        allow read: if true;
+        allow create, delete: if isAdmin();
+        // Alle tilmeldte må indtaste score; summen skal give kampens point
+        allow update: if isAdmin() || (
+          signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/events/$(eventId)).data.participants
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['scoreA', 'scoreB', 'updatedBy', 'updatedAt'])
+          && request.resource.data.scoreA is int
+          && request.resource.data.scoreB is int
+          && request.resource.data.scoreA >= 0
+          && request.resource.data.scoreB >= 0
+          && request.resource.data.scoreA + request.resource.data.scoreB == resource.data.points
+        );
+      }
+    }
+  }
+}
