@@ -456,7 +456,7 @@ function renderEvent() {
 
   const tabs = [
     ["courts", "Baner"], ["standings", "Stilling"], ["rounds", "Runder"], ["players", `Spillere (${parts.length})`],
-  ].filter(([k]) => ev.status !== "open" || k === "players");
+  ];
 
   $app.innerHTML = `
     <div class="card hero">
@@ -479,7 +479,7 @@ function renderEvent() {
     </div>
     ${S.admin ? adminPanel() : ""}
     ${tabs.length > 1 ? `<div class="tabs">${tabs.map(([k, l]) => `<button class="${S.tab === k ? "on" : ""}" data-action="tab" data-tab="${k}">${l}</button>`).join("")}</div>` : ""}
-    <div id="tab">${renderTab(ev.status === "open" ? "players" : S.tab, parts)}</div>
+    <div id="tab">${renderTab(S.tab, parts)}</div>
   `;
 }
 
@@ -489,8 +489,8 @@ function adminPanel() {
   const missing = cur.filter((m) => m.scoreA == null).length;
   const n = Object.keys(ev.participants || {}).length;
   const startLabel = r === 0 ? "▶️ Start turnering" : `▶️ Næste runde (${r + 1})`;
-  return `<div class="card admin">
-    <h3>⚙️ Admin</h3>
+  return `<details class="card admin" ${S.adminClosed ? "" : "open"}>
+    <summary><h3>⚙️ Admin</h3><span class="muted small">${S.adminClosed ? "vis" : "skjul"}</span></summary>
     ${ev.status !== "finished" ? `
       <label style="margin-top:0">Baner · ${ev.courts.length} stk = plads til ${ev.courts.length * 4}</label>
       <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
@@ -513,7 +513,7 @@ function adminPanel() {
         <button class="sm" data-action="reopen">↩️ Genåbn</button>
         <button class="sm danger" data-action="deleteEvent">🗑 Slet</button>
       </div>`}
-  </div>`;
+  </details>`;
 }
 
 function canScore() { return S.user && (S.admin || S.ev.participants?.[S.user.uid]); }
@@ -551,14 +551,18 @@ function renderTab(tab, parts) {
     const cap = ev.courts.length * 4;
     return `<div class="card plist">${parts.map(([id, p], i) => `<div class="prow ${id === uid ? "me" : ""} ${cap && i >= cap ? "extra" : ""}">
         <div class="av">${esc((p.nickname || "?").trim().charAt(0).toUpperCase())}</div>
-        <div class="pn"><b>${esc(p.nickname)}</b>${id === uid ? ` <span class="you">dig</span>` : ""}<small>${p.guest ? "Gæst" : esc(p.name || "")}</small></div>
+        <div class="pn"><b>${esc(p.nickname)}</b>${id === uid ? ` <span class="you">dig</span>` : ""}<small>${esc(p.name || "")}${p.guest && !p.test ? (p.name ? " · gæst" : "Gæst") : ""}</small></div>
         <div class="pi">#${i + 1}</div>
         ${S.admin && ev.status !== "finished" ? `<button class="rm" data-action="removePlayer" data-id="${id}" title="Fjern">✕</button>` : ""}
       </div>`).join("")}
       ${parts.length > ev.courts.length * 4 ? `<p class="hint">Der er flere spillere end pladser på banerne – nogle sidder over på skift.</p>` : ""}</div>`;
   }
   if (tab === "courts") {
-    if (!r) return `<div class="empty">Turneringen er ikke startet endnu.</div>`;
+    if (!r) return `<div class="round-h"><h2>Baner</h2><span class="muted small">Holdene trækkes ved start</span></div>
+      ${ev.courts.length ? ev.courts.map((c) => `<div class="card court"><div class="cn"><span>${esc(c)}</span></div>
+        <div class="pitch"><div class="half a"><span class="pl">?</span><span class="pl">?</span></div>
+        <div class="net"><span class="sb pending">Venter på start</span></div>
+        <div class="half b"><span class="pl">?</span><span class="pl">?</span></div></div></div>`).join("") : `<div class="empty">Ingen baner endnu.</div>`}`;
     const cur = S.matches.filter((m) => m.round === r);
     const done = cur.filter((m) => m.scoreA != null).length;
     return `<div class="round-h"><h2>Runde <em>${r}</em></h2><span class="muted small">${done}/${cur.length} kampe færdige</span></div>
@@ -770,6 +774,12 @@ document.addEventListener("click", (e) => {
     deleteEvent,
   })[a]?.();
 });
+document.addEventListener("toggle", (e) => {
+  if (e.target.matches?.("details.admin")) {
+    const closed = !e.target.open;
+    if (closed !== !!S.adminClosed) { S.adminClosed = closed; const sp = e.target.querySelector("summary span"); if (sp) sp.textContent = closed ? "vis" : "skjul"; }
+  }
+}, true);
 document.addEventListener("submit", (e) => {
   e.preventDefault();
   const id = e.target.id;

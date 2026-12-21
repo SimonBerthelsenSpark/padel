@@ -161,7 +161,10 @@ header.top{display:flex;align-items:center;justify-content:space-between;gap:10p
 .muted{color:var(--muted)} .small{font-size:.85rem}
 .center{text-align:center}
 .admin{background:rgba(227,255,60,.06);border-color:rgba(227,255,60,.3)}
-.admin h3{margin:0 0 12px;font-size:1.05rem;color:var(--ball)}
+.admin h3{margin:0;font-size:1.05rem;color:var(--ball)}
+.admin summary{list-style:none;display:flex;justify-content:space-between;align-items:center;cursor:pointer;margin:-4px 0}
+.admin summary::-webkit-details-marker{display:none}
+.admin[open] summary{margin-bottom:12px}
 .admin .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .modal-bg{position:fixed;inset:0;background:rgba(3,10,25,.7);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:flex-end;justify-content:center;z-index:50;animation:fade .2s}
 .modal{background:linear-gradient(180deg,#0f2a57,#0a1f42);border:1px solid var(--line);width:100%;max-width:520px;border-radius:28px 28px 0 0;padding:20px 16px 0;max-height:92vh;max-height:92dvh;overscroll-behavior:contain;overflow:auto;animation:up .25s cubic-bezier(.2,.9,.3,1.2)}
