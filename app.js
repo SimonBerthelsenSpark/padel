@@ -472,7 +472,7 @@ function adminPanel() {
       <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
         <button class="sm ghost" data-action="addCourt">＋ Bane</button></div>
       <button class="primary big" data-action="nextRound" ${n < 4 ? "disabled" : ""}>${startLabel}</button>
-      <p class="hint">${n < 4 ? "Der skal mindst 4 spillere til." : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
+      <p class="hint">${n < 4 ? `Der er ${n} tilmeldt – der skal mindst 4 til. Tilføj gæster herunder, eller lav en testturnering fra forsiden.` : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
       <div class="btns" style="margin-top:10px">
         <button class="sm" data-action="addGuest">＋ Tilføj gæst</button>
         ${r ? `<button class="sm" data-action="redoRound">🔀 Træk runde ${r} om</button>` : `<button class="sm" data-action="go" data-href="#/edit/${ev.id}">✏️ Redigér</button>`}
