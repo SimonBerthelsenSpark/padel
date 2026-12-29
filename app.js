@@ -281,6 +281,21 @@ async function clearTest() {
   try { await updateDoc(doc(db, "events", S.evId), Object.fromEntries(ids.map((id) => [`participants.${id}`, deleteField()]))); }
   catch (e) { alert(errText(e)); }
 }
+async function resetEvent() {
+  const testIds = Object.entries(S.ev.participants || {}).filter(([, p]) => p.test).map(([id]) => id);
+  const nM = S.matches.length;
+  if (!confirm(`Nulstil turneringen?\n\n• ${nM} kampe/runder slettes\n• ${testIds.length} testspillere fjernes\n• Rigtige tilmeldte bliver stående\n\nTurneringen bliver åben for tilmelding igen. Det kan ikke fortrydes.`)) return;
+  try {
+    const batch = writeBatch(db);
+    S.matches.forEach((m) => batch.delete(doc(db, "events", S.evId, "matches", m.id)));
+    batch.update(doc(db, "events", S.evId), {
+      status: "open", currentRound: 0, sitOuts: {}, planSig: deleteField(),
+      ...Object.fromEntries(testIds.map((id) => [`participants.${id}`, deleteField()])),
+    });
+    await batch.commit();
+    S.tab = "players"; toast("Turneringen er nulstillet ✓");
+  } catch (e) { alert(errText(e)); }
+}
 async function createTest() {
   if (!confirm("Opret en testturnering med 13 testspillere? (Du er admin uden at være tilmeldt)")) return;
   const now = new Date();
@@ -521,6 +536,7 @@ function adminPanel() {
         <button class="sm" data-action="addGuest">＋ Tilføj gæst</button>
         ${n < 13 ? `<button class="sm" data-action="fillTest">🧪 Fyld op til 13</button>` : ""}
         ${Object.values(ev.participants || {}).some((p) => p.test) ? `<button class="sm" data-action="clearTest">🧹 Fjern testspillere</button>` : ""}
+        ${r || Object.values(ev.participants || {}).some((p) => p.test) ? `<button class="sm danger" data-action="resetEvent">♻️ Nulstil test</button>` : ""}
         ${r ? `<button class="sm" data-action="redoRound">🔀 Træk runde ${r} om</button>` : `<button class="sm" data-action="go" data-href="#/edit/${ev.id}">✏️ Redigér</button>`}
         ${r && r < totalRounds(ev) ? `<button class="sm" data-action="replanUpcoming">🔀 Træk kommende om</button>` : ""}
         ${r ? `<button class="sm" data-action="finish">🏁 Afslut turnering</button>` : ""}
@@ -847,7 +863,7 @@ document.addEventListener("click", (e) => {
     scoreVal: () => { S.scoreState.val = +el.dataset.v; drawScore(); },
     saveScore: () => saveScore(false),
     clearScore: () => confirm("Nulstil score?") && saveScore(true),
-    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest, replanUpcoming,
+    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest, replanUpcoming, resetEvent,
     roundsMinus: () => setRounds(-1), roundsPlus: () => setRounds(1),
     clearScoreId: () => clearScoreId(el.dataset.id),
     showUpcoming: () => { S.tab = "rounds"; renderEvent(); setTimeout(() => document.getElementById("upcoming")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); },
