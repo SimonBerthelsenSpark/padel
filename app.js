@@ -281,6 +281,42 @@ async function clearTest() {
   try { await updateDoc(doc(db, "events", S.evId), Object.fromEntries(ids.map((id) => [`participants.${id}`, deleteField()]))); }
   catch (e) { alert(errText(e)); }
 }
+async function openUserPicker() {
+  modal(`<h2>Tilmeld brugere</h2><p class="muted small">Henter registrerede brugere…</p>`);
+  try {
+    const nickSnap = await getDocs(collection(db, "nicknames"));
+    const uids = [...new Set(nickSnap.docs.map((d) => d.data().uid))];
+    const users = (await Promise.all(uids.map(async (uid) => {
+      const u = await getDoc(doc(db, "users", uid)).catch(() => null);
+      const fallback = nickSnap.docs.filter((d) => d.data().uid === uid).map((d) => d.data().nickname).at(-1);
+      return { uid, nickname: u?.data()?.nickname || fallback, name: u?.data()?.name || "" };
+    }))).filter((u) => u.nickname).sort((a, b) => a.nickname.localeCompare(b.nickname, "da"));
+    const parts = S.ev.participants || {};
+    const avail = users.filter((u) => !parts[u.uid]);
+    S.pickUsers = avail;
+    modal(`
+      <h2>Tilmeld brugere</h2>
+      <p class="muted small">${avail.length} registrerede brugere er ikke tilmeldt. Fjern flueben ved dem, der ikke skal med.</p>
+      ${avail.length ? `<div class="card plist" style="margin:10px 0">${avail.map((u) => `
+        <label class="prow pick"><input type="checkbox" value="${esc(u.uid)}" ${u.uid === S.user.uid ? "" : "checked"}>
+          <div class="pn"><b>${esc(u.nickname)}</b>${u.uid === S.user.uid ? ` <span class="you">dig</span>` : ""}<small>${esc(u.name)}</small></div></label>`).join("")}</div>` : `<div class="empty">Alle er allerede tilmeldt.</div>`}
+      <div class="mfoot">
+        ${avail.length ? `<button class="primary big" data-action="addPicked">Tilmeld valgte</button>` : ""}
+        <button class="ghost big" data-action="close">Luk</button>
+      </div>`);
+  } catch (e) { modal(`<h2>Fejl</h2><p>${esc(errText(e))}</p><button class="ghost big" data-action="close">Luk</button>`); }
+}
+async function addPicked() {
+  const ids = [...$modal.querySelectorAll(".pick input:checked")].map((i) => i.value);
+  if (!ids.length) return closeModal();
+  const upd = {};
+  ids.forEach((uid, i) => {
+    const u = S.pickUsers.find((x) => x.uid === uid);
+    upd[`participants.${uid}`] = { nickname: u.nickname, ...(u.name ? { name: u.name } : {}), joinedAt: Date.now() + i };
+  });
+  try { await updateDoc(doc(db, "events", S.evId), upd); closeModal(); S.tab = "players"; toast(`${ids.length} tilmeldt ✓`); renderEvent(); }
+  catch (e) { alert(errText(e)); }
+}
 async function resetEvent() {
   const testIds = Object.entries(S.ev.participants || {}).filter(([, p]) => p.test).map(([id]) => id);
   const nM = S.matches.length;
@@ -318,20 +354,7 @@ async function createTest() {
   } catch (e) { alert(errText(e)); }
 }
 
-async function maybeSeed() {
-  if (!S.admin || S.seeded || S.events.length) return;
-  S.seeded = true;
-  try {
-    await addDoc(collection(db, "events"), {
-      ...DEFAULT_EVENT, status: "open", currentRound: 0, sitOuts: {},
-      participants: {},
-      createdAt: Date.now(), createdBy: S.user.uid,
-    });
-    toast("Første turnering er oprettet 🎾");
-  } catch (e) { console.error(e); }
-}
 function renderHome() {
-  if (S.eventsLoaded) maybeSeed();
   const upcoming = S.events.filter((e) => e.status !== "finished" && (e.status === "running" || e.date >= today())).reverse();
   const past = S.events.filter((e) => !upcoming.includes(e));
   $app.innerHTML = `
@@ -533,6 +556,7 @@ function adminPanel() {
       <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
         <button class="sm ghost" data-action="addCourt">＋ Bane</button></div>
       <div class="btns" style="margin-top:10px">
+        <button class="sm" data-action="openUserPicker">👥 Tilmeld brugere</button>
         <button class="sm" data-action="addGuest">＋ Tilføj gæst</button>
         ${n < 13 ? `<button class="sm" data-action="fillTest">🧪 Fyld op til 13</button>` : ""}
         ${Object.values(ev.participants || {}).some((p) => p.test) ? `<button class="sm" data-action="clearTest">🧹 Fjern testspillere</button>` : ""}
@@ -820,7 +844,11 @@ async function setStatus(status) {
   try { await updateDoc(doc(db, "events", S.evId), { status }); } catch (e) { alert(errText(e)); }
 }
 async function deleteEvent() {
-  if (!confirm("Slet turneringen permanent med alle resultater? Det kan ikke fortrydes.")) return;
+  const n = Object.values(S.ev.participants || {}).filter((p) => !p.test).length;
+  if (n) {
+    const ans = prompt(`⚠️ ${n} rigtige spillere er tilmeldt "${S.ev.title}". Hvis du sletter, forsvinder tilmeldingerne og alle resultater.\n\nSkriv SLET for at bekræfte:`);
+    if ((ans || "").trim().toUpperCase() !== "SLET") return;
+  } else if (!confirm("Slet turneringen permanent med alle resultater? Det kan ikke fortrydes.")) return;
   try {
     const id = S.evId;
     stopListeners();
@@ -863,7 +891,7 @@ document.addEventListener("click", (e) => {
     scoreVal: () => { S.scoreState.val = +el.dataset.v; drawScore(); },
     saveScore: () => saveScore(false),
     clearScore: () => confirm("Nulstil score?") && saveScore(true),
-    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest, replanUpcoming, resetEvent,
+    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest, replanUpcoming, resetEvent, openUserPicker, addPicked,
     roundsMinus: () => setRounds(-1), roundsPlus: () => setRounds(1),
     clearScoreId: () => clearScoreId(el.dataset.id),
     showUpcoming: () => { S.tab = "rounds"; renderEvent(); setTimeout(() => document.getElementById("upcoming")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); },
