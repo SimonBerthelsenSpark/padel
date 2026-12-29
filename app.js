@@ -635,7 +635,9 @@ function renderTab(tab, parts) {
     return `<div class="round-h"><h2>Runde <em>${r}</em></h2><span class="muted small">${done}/${cur.length} kampe færdige</span></div>
       <div class="progress"><i style="width:${cur.length ? (done / cur.length) * 100 : 0}%"></i></div>
       ${cur.map((m) => matchCard(m)).join("")}${sitOutLine(r)}
-      ${ev.status === "running" && cur.length && done === cur.length ? `<p class="center muted">✅ Alle kampe er færdige – venter på næste runde…</p>` : ""}
+      ${ev.status === "running" && cur.length && done === cur.length ? (S.admin
+        ? `<p class="center muted">✅ Alle kampe i runde ${r} er færdige</p><button class="primary big" data-action="nextRound">${r >= totalRounds() ? "➕ Ekstra runde" : `▶️ Næste runde (${r + 1} af ${totalRounds()})`}</button>`
+        : `<p class="center muted">✅ Alle kampe er færdige – venter på næste runde…</p>`) : ""}
       ${S.matches.some((m) => m.round > r) ? `<button class="ghost big" style="margin-top:12px" data-action="showUpcoming">👀 Se kommende runder (${new Set(S.matches.filter((m) => m.round > r).map((m) => m.round)).size})</button>` : ""}`;
   }
   if (tab === "standings") {
