@@ -474,13 +474,27 @@ function renderEvent() {
         <span class="fact"><b>${ev.points}</b>point</span>
         ${ev.currentRound ? `<span class="fact"><b>${ev.currentRound}</b>${ev.currentRound === 1 ? "runde" : "runder"}</span>` : ""}
       </div>
-      <div style="margin-top:18px">${joinBox}</div>
+      ${S.admin ? adminStart() : ""}
+      <div style="margin-top:${S.admin ? 10 : 18}px">${joinBox}</div>
       <button class="ghost big" style="margin-top:8px" data-action="share">🔗 Del link</button>
     </div>
     ${S.admin ? adminPanel() : ""}
     ${tabs.length > 1 ? `<div class="tabs">${tabs.map(([k, l]) => `<button class="${S.tab === k ? "on" : ""}" data-action="tab" data-tab="${k}">${l}</button>`).join("")}</div>` : ""}
     <div id="tab">${renderTab(S.tab, parts)}</div>
   `;
+}
+
+function adminStart() {
+  const ev = S.ev, r = ev.currentRound || 0;
+  if (ev.status === "finished") return "";
+  const cur = S.matches.filter((m) => m.round === r);
+  const missing = cur.filter((m) => m.scoreA == null).length;
+  const n = Object.keys(ev.participants || {}).length;
+  const startLabel = r === 0 ? "▶️ Start turnering" : `▶️ Næste runde (${r + 1})`;
+  return `<div class="adminstart">
+    <button class="primary big" data-action="nextRound" ${n < 4 ? "disabled" : ""}>${startLabel}</button>
+      <p class="hint">${n < 4 ? `Der er ${n} tilmeldt – der skal mindst 4 til. Tryk "🧪 Fyld op til 13" for at teste.` : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
+  </div>`;
 }
 
 function adminPanel() {
@@ -495,8 +509,6 @@ function adminPanel() {
       <label style="margin-top:0">Baner · ${ev.courts.length} stk = plads til ${ev.courts.length * 4}</label>
       <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
         <button class="sm ghost" data-action="addCourt">＋ Bane</button></div>
-      <button class="primary big" data-action="nextRound" ${n < 4 ? "disabled" : ""}>${startLabel}</button>
-      <p class="hint">${n < 4 ? `Der er ${n} tilmeldt – der skal mindst 4 til. Tryk "🧪 Fyld op til 13" for at teste.` : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
       <div class="btns" style="margin-top:10px">
         <button class="sm" data-action="addGuest">＋ Tilføj gæst</button>
         ${n < 13 ? `<button class="sm" data-action="fillTest">🧪 Fyld op til 13</button>` : ""}
@@ -684,7 +696,10 @@ async function nextRound() {
   const r = S.ev.currentRound || 0;
   const missing = S.matches.filter((m) => m.round === r && m.scoreA == null).length;
   if (r && missing && !confirm(`${missing} kamp(e) i runde ${r} mangler score. Start runde ${r + 1} alligevel?`)) return;
-  try { await generateRound(r + 1); S.tab = "courts"; } catch (e) { alert(errText(e)); }
+  try {
+    await generateRound(r + 1); S.tab = "courts"; renderEvent();
+    setTimeout(() => document.querySelector(".tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  } catch (e) { alert(errText(e)); }
 }
 async function redoRound() {
   const r = S.ev.currentRound;
