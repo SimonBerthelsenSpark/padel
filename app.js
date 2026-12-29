@@ -8,7 +8,7 @@ import {
   onSnapshot, writeBatch, deleteField, getDocs, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig, ADMIN_EMAILS, DEFAULT_EVENT } from "./config.js";
-import { makeRound, standings, sitOutCounts, playedCounts } from "./logic.js";
+import { standings, sitOutCounts, playedCounts, suggestRounds, planRounds } from "./logic.js";
 
 const $app = document.getElementById("app");
 const $me = document.getElementById("me");
@@ -360,6 +360,9 @@ async function showForm(id, fromId) {
         <select name="points">${pts.map((p) => `<option value="${p}" ${+ev.points === p ? "selected" : ""}>${p} point${p === 24 ? " (anbefalet)" : ""}</option>`).join("")}</select>
         <div class="hint">💡 <b>24 point</b> er standard: hver spiller server 6 gange, en kamp tager ca. 12–15 min, og I når 7–8 runder på 2 timer.
           Vælg <b>16–21</b> hvis tiden er knap eller I vil have flere runder, og <b>32</b> hvis I vil have længere kampe og har god tid.</div>
+        <label>Antal runder</label>
+        <input name="rounds" type="number" min="1" max="40" inputmode="numeric" value="${ev.rounds || ""}" placeholder="Automatisk ud fra tid og point">
+        <div class="hint">Tomt = automatisk (fx 8 runder på 2 timer med 24 point). Kan også ændres med − / ＋ undervejs.</div>
         <label>Info til deltagerne (valgfri)</label>
         <textarea name="info" placeholder="Fx: Bord på Giraffen efterfølgende">${esc(ev.info || "")}</textarea>
         ${id ? "" : `<label style="display:flex;gap:10px;align-items:center;color:var(--text)"><input type="checkbox" name="meToo" ${from?.participants?.[S.user.uid] ? "checked" : ""} style="width:22px;height:22px;accent-color:var(--ball)"> Jeg spiller selv med</label>`}
@@ -377,7 +380,7 @@ async function saveEvent(form) {
     title: f.get("title").trim(), location: f.get("location").trim(), date: f.get("date"),
     startTime: f.get("startTime"), endTime: f.get("endTime"),
     courts: f.get("courts").split("\n").map((s) => s.trim()).filter(Boolean),
-    points: +f.get("points"), info: f.get("info").trim(),
+    points: +f.get("points"), info: f.get("info").trim(), rounds: +f.get("rounds") || null,
   };
   const $err = document.getElementById("evErr");
   if (!data.courts.length) { $err.textContent = "Angiv mindst én bane."; return; }
@@ -472,7 +475,7 @@ function renderEvent() {
         <span class="fact"><b>${parts.length}</b>/ ${cap} spillere</span>
         <span class="fact"><b>${ev.courts.length}</b>baner</span>
         <span class="fact"><b>${ev.points}</b>point</span>
-        ${ev.currentRound ? `<span class="fact"><b>${ev.currentRound}</b>${ev.currentRound === 1 ? "runde" : "runder"}</span>` : ""}
+        <span class="fact">${ev.currentRound ? `Runde <b>${ev.currentRound}</b>/ ${totalRounds(ev)}` : `<b>${totalRounds(ev)}</b>runder`}</span>
       </div>
       ${S.admin ? adminStart() : ""}
       <div style="margin-top:${S.admin ? 10 : 18}px">${joinBox}</div>
@@ -490,7 +493,8 @@ function adminStart() {
   const cur = S.matches.filter((m) => m.round === r);
   const missing = cur.filter((m) => m.scoreA == null).length;
   const n = Object.keys(ev.participants || {}).length;
-  const startLabel = r === 0 ? "▶️ Start turnering" : `▶️ Næste runde (${r + 1})`;
+  const total = totalRounds(ev);
+  const startLabel = r === 0 ? "▶️ Start turnering" : r >= total ? "➕ Ekstra runde" : `▶️ Næste runde (${r + 1} af ${total})`;
   return `<div class="adminstart">
     <button class="primary big" data-action="nextRound" ${n < 4 ? "disabled" : ""}>${startLabel}</button>
       <p class="hint">${n < 4 ? `Der er ${n} tilmeldt – der skal mindst 4 til. Tryk "🧪 Fyld op til 13" for at teste.` : r && missing ? `${missing} kamp(e) i runde ${r} mangler score.` : `Makkere og baner trækkes helt tilfældigt. ${n > ev.courts.length * 4 || n % 4 ? `${n - Math.min(ev.courts.length, Math.floor(n / 4)) * 4} sidder over på skift.` : ""}`}</p>
@@ -506,7 +510,11 @@ function adminPanel() {
   return `<details class="card admin" ${S.adminClosed ? "" : "open"}>
     <summary><h3>⚙️ Admin</h3><span class="muted small">${S.adminClosed ? "vis" : "skjul"}</span></summary>
     ${ev.status !== "finished" ? `
-      <label style="margin-top:0">Baner · ${ev.courts.length} stk = plads til ${ev.courts.length * 4}</label>
+      <label style="margin-top:0">Antal runder</label>
+      <div class="stepper"><button class="sm" data-action="roundsMinus" ${totalRounds(ev) <= Math.max(1, ev.currentRound || 0) ? "disabled" : ""}>−</button>
+        <b>${totalRounds(ev)}</b><span class="muted small">${ev.rounds ? "" : "forslag ud fra tid og point · "}${ev.currentRound ? `${Math.max(0, totalRounds(ev) - ev.currentRound)} tilbage` : `ca. ${suggestRounds(ev.startTime, ev.endTime, ev.points)} passer til ${ev.startTime}–${ev.endTime}`}</span>
+        <button class="sm" data-action="roundsPlus">＋</button></div>
+      <label>Baner · ${ev.courts.length} stk = plads til ${ev.courts.length * 4}</label>
       <div class="chips" style="margin-bottom:14px">${ev.courts.map((c, i) => `<span class="chip">🎾 ${esc(c)} <button data-action="removeCourt" data-i="${i}" title="Fjern bane">✕</button></span>`).join("")}
         <button class="sm ghost" data-action="addCourt">＋ Bane</button></div>
       <div class="btns" style="margin-top:10px">
@@ -514,6 +522,7 @@ function adminPanel() {
         ${n < 13 ? `<button class="sm" data-action="fillTest">🧪 Fyld op til 13</button>` : ""}
         ${Object.values(ev.participants || {}).some((p) => p.test) ? `<button class="sm" data-action="clearTest">🧹 Fjern testspillere</button>` : ""}
         ${r ? `<button class="sm" data-action="redoRound">🔀 Træk runde ${r} om</button>` : `<button class="sm" data-action="go" data-href="#/edit/${ev.id}">✏️ Redigér</button>`}
+        ${r && r < totalRounds(ev) ? `<button class="sm" data-action="replanUpcoming">🔀 Træk kommende om</button>` : ""}
         ${r ? `<button class="sm" data-action="finish">🏁 Afslut turnering</button>` : ""}
         ${r ? `<button class="sm" data-action="go" data-href="#/edit/${ev.id}">✏️ Redigér</button>` : ""}
         <button class="sm" data-action="go" data-href="#/new/from/${ev.id}">♻️ Ny m. samme spillere</button>
@@ -534,12 +543,13 @@ function matchCard(m, compact = false) {
   const uid = S.user?.uid;
   const mine = uid && [...m.teamA, ...m.teamB].includes(uid);
   const has = m.scoreA != null;
-  const btn = S.ev.status === "finished" && !S.admin ? "" :
-    canScore() ? `<button class="${has ? "ghost" : "primary"} big" data-action="score" data-id="${m.id}">${has ? "Ret score" : "Indtast score"}</button>`
+  const future = m.round > (S.ev.currentRound || 0);
+  const btn = future || (S.ev.status === "finished" && !S.admin) ? "" :
+    canScore() ? `<div class="row"><button class="${has ? "ghost" : "primary"} big" data-action="score" data-id="${m.id}">${has ? "Ret score" : "Indtast score"}</button>${has && S.admin ? `<button class="danger big" style="flex:0 0 auto;width:auto" data-action="clearScoreId" data-id="${m.id}">↺ Nulstil</button>` : ""}</div>`
     : !S.user ? `<button class="ghost big" data-action="login">Log ind for at indtaste score</button>` : "";
   const pl = (ids, arr) => ids.map((id, i) => `<span class="pl">${id === uid ? "⭐ " : ""}${esc(arr?.[i] || S.ev?.participants?.[id]?.nickname || "?")}</span>`).join("");
   const winA = has && m.scoreA > m.scoreB, winB = has && m.scoreB > m.scoreA;
-  return `<div class="card court ${mine ? "mine" : ""}">
+  return `<div class="card court ${mine ? "mine" : ""} ${future ? "mini" : ""}">
     <div class="cn"><span>${esc(m.courtName)}</span>${mine ? `<span class="tag">Du spiller her</span>` : ""}</div>
     <div class="pitch">
       <div class="half a ${winA ? "win" : ""}">${pl(m.teamA, m.teamANames)}</div>
@@ -580,7 +590,8 @@ function renderTab(tab, parts) {
     return `<div class="round-h"><h2>Runde <em>${r}</em></h2><span class="muted small">${done}/${cur.length} kampe færdige</span></div>
       <div class="progress"><i style="width:${cur.length ? (done / cur.length) * 100 : 0}%"></i></div>
       ${cur.map((m) => matchCard(m)).join("")}${sitOutLine(r)}
-      ${ev.status === "running" && cur.length && done === cur.length ? `<p class="center muted">✅ Alle kampe er færdige – venter på næste runde…</p>` : ""}`;
+      ${ev.status === "running" && cur.length && done === cur.length ? `<p class="center muted">✅ Alle kampe er færdige – venter på næste runde…</p>` : ""}
+      ${S.matches.some((m) => m.round > r) ? `<button class="ghost big" style="margin-top:12px" data-action="showUpcoming">👀 Se kommende runder (${new Set(S.matches.filter((m) => m.round > r).map((m) => m.round)).size})</button>` : ""}`;
   }
   if (tab === "standings") {
     const st = standings(ev.participants, S.matches, ev.sitOuts);
@@ -597,10 +608,20 @@ function renderTab(tab, parts) {
     </div><p class="hint center">Point = egne point i alle kampe. Sidder man over, får man sit eget gennemsnit pr. kamp for den runde.</p>`;
   }
   if (tab === "rounds") {
-    if (!r) return `<div class="empty">Ingen runder endnu.</div>`;
-    let html = "";
-    for (let i = r; i >= 1; i--) {
-      html += `<div class="round-h"><h2>Runde <em>${i}</em></h2></div>${S.matches.filter((m) => m.round === i).map((m) => matchCard(m, i !== r || ev.status === "finished" ? !S.admin : false)).join("")}${sitOutLine(i)}`;
+    const total = totalRounds(ev);
+    if (!r) return `<div class="empty">${total} runder er planlagt. Holdene for alle runder trækkes, når turneringen startes.</div>`;
+    const maxR = Math.max(r, ...S.matches.map((m) => m.round));
+    const block = (i, label) => `<div class="round-h"><h2>Runde <em>${i}</em></h2><span class="muted small">${label}</span></div>
+      ${S.matches.filter((m) => m.round === i).map((m) => matchCard(m, i !== r || ev.status === "finished" ? !S.admin : false)).join("")}${sitOutLine(i)}`;
+    let html = `<p class="hint center" style="margin-top:14px">Runde ${r} af ${total}</p>`;
+    html += block(r, "nu");
+    if (maxR > r) {
+      html += `<h2 class="sectionh" id="upcoming">Kommende runder</h2><p class="hint" style="margin:-4px 4px 0">Planlagt på forhånd – trækkes automatisk om, hvis spillere eller baner ændres.</p>`;
+      for (let i = r + 1; i <= maxR; i++) html += block(i, "kommende");
+    }
+    if (r > 1) {
+      html += `<h2 class="sectionh">Spillede runder</h2>`;
+      for (let i = r - 1; i >= 1; i--) html += block(i, "spillet");
     }
     return html;
   }
@@ -671,33 +692,52 @@ async function saveScore(clear = false) {
 }
 
 // ---------- Admin ----------
-async function generateRound(roundNo) {
+const totalRounds = (ev = S.ev) => ev.rounds || Math.max(ev.currentRound || 0, suggestRounds(ev.startTime, ev.endTime, ev.points));
+const planSig = (ev = S.ev) => [Object.keys(ev.participants || {}).sort().join(","), (ev.courts || []).join("|"), ev.points].join("#");
+const matchId = (r, c) => `r${String(r).padStart(2, "0")}c${c}`;
+
+/** Planlæg runde from..to forfra (sletter evt. eksisterende kampe i de runder). */
+async function replan(from, to, current) {
   const ev = S.ev;
   const players = Object.keys(ev.participants || {});
   if (!ev.courts?.length) throw new Error("Tilføj mindst én bane først.");
-  const stats = { played: playedCounts(S.matches, roundNo), sat: sitOutCounts(ev.sitOuts, roundNo) };
-  const { matches, sitOut } = makeRound(players, ev.courts, stats);
+  if (players.length < 4) throw new Error("Der skal mindst 4 spillere til.");
+  const before = S.matches.filter((m) => m.round < from);
+  const plan = planRounds(players, ev.courts, from, to, before, ev.sitOuts);
   const batch = writeBatch(db);
-  // Ryd evt. eksisterende kampe i runden (ved "træk om")
-  S.matches.filter((m) => m.round === roundNo).forEach((m) => batch.delete(doc(db, "events", S.evId, "matches", m.id)));
-  matches.forEach((m) => {
-    batch.set(doc(db, "events", S.evId, "matches", `r${String(roundNo).padStart(2, "0")}c${m.court}`), {
-      round: roundNo, court: m.court, courtName: m.courtName, points: ev.points,
+  S.matches.filter((m) => m.round >= from).forEach((m) => batch.delete(doc(db, "events", S.evId, "matches", m.id)));
+  const sitOuts = Object.fromEntries(Object.entries(ev.sitOuts || {}).filter(([k]) => +k < from));
+  plan.forEach(({ round, matches, sitOut }) => {
+    sitOuts[round] = sitOut;
+    matches.forEach((m) => batch.set(doc(db, "events", S.evId, "matches", matchId(round, m.court)), {
+      round, court: m.court, courtName: m.courtName, points: ev.points,
       teamA: m.teamA, teamB: m.teamB,
       teamANames: m.teamA.map((id) => ev.participants[id].nickname),
       teamBNames: m.teamB.map((id) => ev.participants[id].nickname),
       scoreA: null, scoreB: null, createdAt: Date.now(),
-    });
+    }));
   });
-  batch.update(doc(db, "events", S.evId), { currentRound: roundNo, status: "running", [`sitOuts.${roundNo}`]: sitOut });
+  batch.update(doc(db, "events", S.evId), {
+    currentRound: current ?? ev.currentRound, status: "running", sitOuts, rounds: to, planSig: planSig(ev),
+  });
   await batch.commit();
 }
+
 async function nextRound() {
   const r = S.ev.currentRound || 0;
   const missing = S.matches.filter((m) => m.round === r && m.scoreA == null).length;
   if (r && missing && !confirm(`${missing} kamp(e) i runde ${r} mangler score. Start runde ${r + 1} alligevel?`)) return;
+  let total = totalRounds();
+  if (r >= total) {
+    if (!confirm(`Alle ${total} runder er spillet. Vil du lave en ekstra runde?`)) return;
+    total = r + 1;
+  }
   try {
-    await generateRound(r + 1); S.tab = "courts"; renderEvent();
+    const next = r + 1;
+    const planned = S.matches.some((m) => m.round === next);
+    if (!planned || S.ev.planSig !== planSig()) await replan(next, total, next); // nye spillere/baner → planlæg resten om
+    else await updateDoc(doc(db, "events", S.evId), { currentRound: next, status: "running" });
+    S.tab = "courts"; renderEvent();
     setTimeout(() => document.querySelector(".tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   } catch (e) { alert(errText(e)); }
 }
@@ -705,7 +745,33 @@ async function redoRound() {
   const r = S.ev.currentRound;
   const scored = S.matches.some((m) => m.round === r && m.scoreA != null);
   if (!confirm(scored ? `Runde ${r} har allerede resultater, som slettes. Træk om?` : `Træk runde ${r} om med nye tilfældige hold?`)) return;
-  try { await generateRound(r); toast(`Runde ${r} trukket om 🔀`); } catch (e) { alert(errText(e)); }
+  try { await replan(r, totalRounds(), r); toast(`Runde ${r} og de kommende er trukket om 🔀`); } catch (e) { alert(errText(e)); }
+}
+async function replanUpcoming() {
+  const r = S.ev.currentRound || 0, total = totalRounds();
+  if (r >= total) return alert("Der er ingen kommende runder.");
+  if (!confirm(`Træk runde ${r + 1}–${total} om med de nuværende spillere og baner?`)) return;
+  try { await replan(r + 1, total, r); toast("Kommende runder er trukket om 🔀"); } catch (e) { alert(errText(e)); }
+}
+async function setRounds(delta) {
+  const ev = S.ev, r = ev.currentRound || 0, total = totalRounds();
+  const n = total + delta;
+  if (n < Math.max(1, r)) return;
+  try {
+    if (!r) return await updateDoc(doc(db, "events", S.evId), { rounds: n });
+    if (delta > 0) await replan(total + 1, n, r);
+    else {
+      const batch = writeBatch(db);
+      S.matches.filter((m) => m.round > n).forEach((m) => batch.delete(doc(db, "events", S.evId, "matches", m.id)));
+      batch.update(doc(db, "events", S.evId), { rounds: n, [`sitOuts.${total}`]: deleteField() });
+      await batch.commit();
+    }
+  } catch (e) { alert(errText(e)); }
+}
+async function clearScoreId(id) {
+  if (!confirm("Nulstil scoren på denne kamp?")) return;
+  try { await updateDoc(doc(db, "events", S.evId, "matches", id), { scoreA: null, scoreB: null, updatedBy: S.user.uid, updatedAt: Date.now() }); toast("Score nulstillet"); }
+  catch (e) { alert(errText(e)); }
 }
 async function addGuest() {
   const name = prompt("Navn på gæst (uden bruger):")?.trim().replace(/\s+/g, " ").slice(0, 24);
@@ -781,7 +847,10 @@ document.addEventListener("click", (e) => {
     scoreVal: () => { S.scoreState.val = +el.dataset.v; drawScore(); },
     saveScore: () => saveScore(false),
     clearScore: () => confirm("Nulstil score?") && saveScore(true),
-    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest,
+    nextRound, redoRound, addGuest, addCourt, createTest, fillTest, clearTest, replanUpcoming,
+    roundsMinus: () => setRounds(-1), roundsPlus: () => setRounds(1),
+    clearScoreId: () => clearScoreId(el.dataset.id),
+    showUpcoming: () => { S.tab = "rounds"; renderEvent(); setTimeout(() => document.getElementById("upcoming")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50); },
     removeCourt: () => removeCourt(+el.dataset.i),
     removePlayer: () => removePlayer(el.dataset.id),
     finish: () => confirm("Afslut turneringen og vis vinderne?") && setStatus("finished"),
